@@ -3,6 +3,9 @@
 Changes this fork carries on top of upstream T3 Code. The nightly merge agent reads this file after
 every merge and checks each entry against the built server, the way the entry says.
 
+Fork changes branch from `fork` and open their PRs against `fork`, never `main`. Only `fork` is
+built and deployed, so a PR merged into `main` never ships.
+
 ## preview_fill_credential
 
 New preview tool that fills a saved login from the user's keychain service
