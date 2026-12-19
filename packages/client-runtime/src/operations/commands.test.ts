@@ -42,11 +42,13 @@ import {
   type SupervisorConnectionState,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import { isLostTransportCause } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
+  editQueuedRun,
   forkSideChat,
   interruptThreadTurn,
   promoteQueuedRun,
@@ -337,6 +339,70 @@ describe("V2 environment commands", () => {
         });
       }
       expect(projectionRequests).toEqual([]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("sends the client's viewport with each message and queued edit", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const client = { device: "phone", width: 390 } as const;
+
+      yield* startThreadTurn({
+        commandId: CommandId.make("command-viewport"),
+        threadId: v2ThreadId,
+        message: {
+          messageId: MessageId.make("message-viewport"),
+          role: "user",
+          text: "hi",
+          attachments: [],
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(ClientCapabilities.ClientViewport, {
+          current: Effect.succeedSome(client),
+        }),
+      );
+
+      expect(commands.at(-1)).toMatchObject({ context: { version: 1, records: [], client } });
+
+      yield* editQueuedRun({
+        commandId: CommandId.make("command-edit-viewport"),
+        threadId: v2ThreadId,
+        runId: RunId.make("run-queued"),
+        text: "edited",
+        edit: {
+          messageId: MessageId.make("message-viewport"),
+          attachments: [],
+          context: { version: 1, records: [] },
+        },
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(ClientCapabilities.ClientViewport, {
+          current: Effect.succeedSome(client),
+        }),
+      );
+
+      expect(commands.at(-1)).toMatchObject({
+        type: "queued-run.edit",
+        context: { version: 1, records: [], client },
+      });
+
+      expect(ClientCapabilities.messageClientViewport("desktop", 0)).toEqual(Option.none());
+      expect(ClientCapabilities.messageClientViewport("desktop", Number.NaN)).toEqual(
+        Option.none(),
+      );
+      expect(ClientCapabilities.messageClientViewport("mobile", 390.4)).toEqual(
+        Option.some({ device: "phone", width: 390 }),
+      );
+      expect(ClientCapabilities.messageClientViewport("unknown", 767)).toEqual(
+        Option.some({ device: "phone", width: 767 }),
+      );
+      expect(ClientCapabilities.messageClientViewport("unknown", 768)).toEqual(
+        Option.some({ device: "desktop", width: 768 }),
+      );
     }).pipe(Effect.provide(layerTestRandom)),
   );
 

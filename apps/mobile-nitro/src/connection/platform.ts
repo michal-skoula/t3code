@@ -27,8 +27,20 @@ import {
   onNetworkPathChange,
 } from "../platform/deviceSignals.ts";
 import { appAtomRegistry } from "../state/registry.ts";
+import { isDuoUnfoldedPosture } from "../ui/chromePosture.logic.ts";
+import { readIOSChromePosture } from "../ui/chromePosture.ts";
 import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
+
+// Fork: read the native root frame width when sending a message.
+let readRootViewportWidth: (() => number) | undefined;
+
+export function registerRootViewportWidth(read: () => number): () => void {
+  readRootViewportWidth = read;
+  return () => {
+    if (readRootViewportWidth === read) readRootViewportWidth = undefined;
+  };
+}
 
 const unsupported = (feature: string) =>
   new ConnectionBlockedError({
@@ -189,6 +201,23 @@ const layerCapabilities = Layer.succeedContext(
         },
       }),
     ),
+    // Fork: tell agents the sender's viewport width on each message.
+    Context.add(ClientCapabilities.ClientViewport, {
+      current: Effect.sync(() => {
+        const width = readRootViewportWidth?.();
+        if (width === undefined) return Option.none();
+        const deviceType =
+          Platform.OS === "ios"
+            ? (() => {
+                const posture = readIOSChromePosture();
+                return posture === "pad" || isDuoUnfoldedPosture(posture) ? "tablet" : "mobile";
+              })()
+            : width >= 768
+              ? "tablet"
+              : "mobile";
+        return ClientCapabilities.messageClientViewport(deviceType, width);
+      }),
+    }),
     Context.add(
       ClientCapabilities.SshEnvironmentGateway,
       ClientCapabilities.SshEnvironmentGateway.of({

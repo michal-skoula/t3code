@@ -497,6 +497,17 @@ const layerCapabilities = Layer.effectContext(
 
     return Context.make(ClientCapabilities.CloudSession, cloudSession).pipe(
       Context.add(ClientCapabilities.AnalyticsDevice, analyticsDevice),
+      // Fork: tell agents the sender's viewport width on each message.
+      Context.add(ClientCapabilities.ClientViewport, {
+        current: Effect.sync(() =>
+          typeof window === "undefined"
+            ? Option.none()
+            : ClientCapabilities.messageClientViewport(
+                presentation.metadata.deviceType,
+                window.innerWidth,
+              ),
+        ),
+      }),
       Context.add(ClientCapabilities.PrimaryEnvironmentAuth, primaryAuth),
       Context.add(ClientCapabilities.RelayDeviceIdentity, identity),
       Context.add(ClientCapabilities.ClientPresentation, presentation),
