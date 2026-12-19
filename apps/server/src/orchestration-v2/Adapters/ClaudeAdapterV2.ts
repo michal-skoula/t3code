@@ -51,7 +51,11 @@ import {
   type ClaudeLedgerUsage,
   type ClaudeModelLedger,
 } from "../../provider/ClaudeTurnTokenUsage.ts";
-import { toMcpElicitationResponse } from "../../provider/CodexMcpElicitation.ts";
+import {
+  describeMcpElicitation,
+  mcpElicitationOffersOneTimeChoice,
+  toMcpElicitationResponse,
+} from "../../provider/CodexMcpElicitation.ts";
 import {
   type CanUseTool,
   type ElicitationRequest,
@@ -5507,11 +5511,13 @@ const withoutSchemaDefaults = (schema: Record<string, unknown>): Record<string, 
 // The card collects consent only; schema defaults must never grant unseen permissions.
 export function claudeMcpElicitationAcceptance(
   request: ElicitationRequest,
+  // Fork: the persistence choices a server's own form offers.
+  decision: "accept" | "acceptForSession" | "acceptAlways" = "accept",
 ): ElicitationResult | undefined {
   if (request.mode === "url" || request.requestedSchema === undefined) return undefined;
   const response = toMcpElicitationResponse(
     { mode: "form", requestedSchema: withoutSchemaDefaults(request.requestedSchema) },
-    "accept",
+    decision,
   );
   // The helper leaves content out when the schema is not a form it can read.
   const filled = response.content;
@@ -5529,6 +5535,25 @@ export function claudeMcpElicitationAcceptance(
     content[key] = value;
   }
   return { action: "accept", content };
+}
+
+// Fork: a form that spells out a one-time choice gets the buttons its choices allow, as on Codex,
+// so an approval server can offer Always and hide it. Other forms keep the fixed buttons.
+export function claudeMcpElicitationOptions(
+  request: ElicitationRequest,
+): ReadonlyArray<ProviderApprovalOption> {
+  if (request.mode === "url" || request.requestedSchema === undefined) {
+    return CLAUDE_MCP_ELICITATION_OPTIONS;
+  }
+  const payload = {
+    serverName: request.serverName,
+    message: request.message,
+    mode: "form",
+    requestedSchema: withoutSchemaDefaults(request.requestedSchema),
+  } as const;
+  return mcpElicitationOffersOneTimeChoice(payload)
+    ? describeMcpElicitation(payload).options
+    : CLAUDE_MCP_ELICITATION_OPTIONS;
 }
 
 const awaitClaudeUserInputAnswers = Effect.fn("awaitClaudeUserInputAnswers")(function* (
@@ -14703,11 +14728,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             request.serverName === CLAUDE_T3_MCP_SERVER
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, request.message)
               : undefined;
+          // Fork: external forms that list their choices drive the card buttons; T3's own requests
+          // keep upstream's non-persistent options.
+          const options =
+            ownRequest === undefined
+              ? claudeMcpElicitationOptions(request)
+              : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
+                  (option) => option.decision !== "acceptForSession",
+                );
           const grantKey = `${request.serverName}\u0000${request.message}`;
           // T3 Code asks only when a person has to answer, so its own request is never answered
           // from an earlier answer and offers none to remember.
+          // Fork: skip session grants when the form explicitly hid session approval.
           if (
             ownRequest === undefined &&
+            options.some((option) => option.decision === "acceptForSession") &&
             (yield* Ref.get(mcpElicitationSessionGrants)).has(grantKey)
           ) {
             return acceptance;
@@ -14731,12 +14766,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(ownRequest === undefined
               ? { appName: request.displayName ?? request.title ?? request.serverName }
               : { pushHooks: ownRequest.pushHooks }),
-            options:
-              ownRequest === undefined
-                ? CLAUDE_MCP_ELICITATION_OPTIONS
-                : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
-                    (option) => option.decision !== "acceptForSession",
-                  ),
+            options,
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse>();
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -14815,13 +14845,30 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               resolved === "accept" || resolved === "acceptForSession",
             );
           }
+          // Fork: an answer the card did not offer is no consent (T3's own request keeps
+          // upstream's one-time handling for acceptForSession).
+          if (ownRequest === undefined && !options.some((option) => option.decision === resolved)) {
+            return { action: "decline" } satisfies ElicitationResult;
+          }
           if (resolved === "acceptForSession") {
             if (ownRequest === undefined) {
               yield* Ref.update(mcpElicitationSessionGrants, (current) =>
                 new Set(current).add(grantKey),
               );
+              // Fork: a form's own session choice also goes to the server, which may keep it.
+              return options === CLAUDE_MCP_ELICITATION_OPTIONS
+                ? acceptance
+                : (claudeMcpElicitationAcceptance(request, resolved) ??
+                    ({ action: "cancel" } satisfies ElicitationResult));
             }
             return acceptance;
+          }
+          // Fork: the server keeps an Always grant; T3 only passes the choice on.
+          if (ownRequest === undefined && resolved === "acceptAlways") {
+            return (
+              claudeMcpElicitationAcceptance(request, resolved) ??
+              ({ action: "cancel" } satisfies ElicitationResult)
+            );
           }
           // Never null: the SDK reads null as answered out of band and leaves
           // the server waiting.
