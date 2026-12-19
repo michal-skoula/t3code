@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { EnvironmentId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, NonBlankString, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   PREVIEW_VIEWPORT_MAX_AREA,
   PreviewRenderedViewportSize,
@@ -51,6 +51,7 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "hover",
   "select",
   "drag",
+  "fillCredential",
 ] as const;
 export const PreviewAutomationOperation = Schema.Literals(PREVIEW_AUTOMATION_SERVER_OPERATIONS);
 export type PreviewAutomationOperation = typeof PreviewAutomationOperation.Type;
@@ -85,6 +86,10 @@ export type PreviewAutomationLoadError = typeof PreviewAutomationLoadError.Type;
 export const PreviewAutomationStatus = Schema.Struct({
   available: Schema.Boolean,
   visible: Schema.Boolean.annotate({ description: VISIBLE_DESCRIPTION }),
+  /** Set when `visible` is false for an open tab, so an agent can tell the user where to find it. */
+  notVisibleReason: Schema.optional(Schema.String),
+  /** Set when a connected desktop app did not take the tab, so it lacks the user's browser profile. */
+  profileWarning: Schema.optional(Schema.String),
   tabId: Schema.NullOr(PreviewTabId),
   url: Schema.NullOr(Schema.String),
   title: Schema.NullOr(Schema.String),
@@ -103,6 +108,7 @@ export const PreviewAutomationStatus = Schema.Struct({
         type: Schema.String,
         message: Schema.String,
         defaultValue: Schema.String,
+        authChallengeId: Schema.optional(Schema.String),
       }),
     ),
   ),
@@ -145,6 +151,7 @@ export const PreviewAutomationDialogInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
   accept: Schema.Boolean,
   promptText: Schema.optional(Schema.String),
+  authChallengeId: Schema.optional(Schema.String),
 });
 export type PreviewAutomationDialogInput = typeof PreviewAutomationDialogInput.Type;
 
@@ -367,7 +374,7 @@ export type PreviewAutomationDragInput = typeof PreviewAutomationDragInput.Type;
 
 export const PreviewAutomationUploadInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  paths: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(20)),
+  paths: Schema.Array(Schema.String.check(Schema.isNonEmpty())).check(Schema.isMaxLength(20)),
   selector: Schema.optional(LegacySelector),
   locator: Schema.optional(Locator).annotate({
     description: "Set files on this <input type=file> instead of the open picker.",
@@ -404,7 +411,10 @@ export type PreviewAutomationTypeInput = typeof PreviewAutomationTypeInput.Type;
 
 export const PreviewAutomationPressInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  key: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
+  key: Schema.Union([
+    Schema.Literal(" "),
+    Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
+  ]),
   modifiers: Schema.optional(Schema.Array(Schema.Literals(["Alt", "Control", "Meta", "Shift"]))),
 });
 export type PreviewAutomationPressInput = typeof PreviewAutomationPressInput.Type;
@@ -471,11 +481,39 @@ export const PreviewAutomationActInput = Schema.Struct({
 });
 export type PreviewAutomationActInput = typeof PreviewAutomationActInput.Type;
 
+/** Fork: fills a login from the user's keychain service. The secret never appears in input or result. */
+export const PreviewAutomationFillCredentialInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  kind: Schema.optional(
+    Schema.Literals(["login", "totp"]).annotate({
+      description:
+        "login fills username and password; totp fills the current one-time code. Default login.",
+    }),
+  ),
+  itemId: Schema.optional(TrimmedNonEmptyString).annotate({
+    description: "Vault item id. Omit to use the login saved for this site.",
+  }),
+  username: Schema.optional(Locator),
+  password: Schema.optional(Locator),
+  code: Schema.optional(Locator),
+  submit: Schema.optional(Locator),
+});
+export type PreviewAutomationFillCredentialInput = typeof PreviewAutomationFillCredentialInput.Type;
+
+export const PreviewAutomationFillCredentialResult = Schema.Struct({
+  filled: Schema.Array(Schema.Literals(["username", "password", "code"])),
+  submitted: Schema.Literals(["click", "enter"]),
+  outcome: Schema.Literals(["navigated", "formGone", "cleared", "usernameOnly"]).annotate({
+    description:
+      "cleared: the form stayed after submit, so the secret was wiped; snapshot to read the error. usernameOnly: call again on the password step.",
+  }),
+});
+export type PreviewAutomationFillCredentialResult =
+  typeof PreviewAutomationFillCredentialResult.Type;
+
 export const PreviewAutomationEvaluateInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  expression: Schema.String.check(Schema.isTrimmed())
-    .check(Schema.isNonEmpty())
-    .check(Schema.isMaxLength(64_000)),
+  expression: TrimmedNonEmptyString.check(Schema.isMaxLength(64_000)),
   awaitPromise: Schema.optional(Schema.Boolean.annotate({ description: "Default true." })),
 });
 export type PreviewAutomationEvaluateInput = typeof PreviewAutomationEvaluateInput.Type;
@@ -484,7 +522,7 @@ export const PreviewAutomationWaitForInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
   selector: Schema.optional(LegacySelector),
   locator: Schema.optional(Locator),
-  text: Schema.optional(TrimmedNonEmptyString).annotate({
+  text: Schema.optional(NonBlankString).annotate({
     description: "Case counts.",
   }),
   urlIncludes: Schema.optional(TrimmedNonEmptyString),
@@ -504,18 +542,6 @@ export const PreviewAutomationWaitForInput = Schema.Struct({
   }),
 );
 export type PreviewAutomationWaitForInput = typeof PreviewAutomationWaitForInput.Type;
-
-export const PreviewAutomationElement = Schema.Struct({
-  tag: Schema.String,
-  role: Schema.NullOr(Schema.String),
-  name: Schema.String,
-  selector: Schema.String,
-  x: Schema.Number,
-  y: Schema.Number,
-  width: Schema.Number,
-  height: Schema.Number,
-});
-export type PreviewAutomationElement = typeof PreviewAutomationElement.Type;
 
 export const PreviewAutomationConsoleEntry = Schema.Struct({
   level: Schema.String,
@@ -551,7 +577,6 @@ export const PreviewAutomationSnapshot = Schema.Struct({
   loading: Schema.Boolean,
   loadError: Schema.optional(PreviewAutomationLoadError),
   visibleText: Schema.String,
-  interactiveElements: Schema.Array(PreviewAutomationElement),
   accessibilityTree: Schema.Unknown,
   consoleEntries: Schema.Array(PreviewAutomationConsoleEntry),
   networkEntries: Schema.Array(PreviewAutomationNetworkEntry),
