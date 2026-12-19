@@ -68,3 +68,25 @@ Still works if:
 - `claudeSetupTokenUsage.test.ts` passes.
 - If upstream's Claude driver starts reporting limits for setup-token instances itself, say so and
   drop this patch instead of merging around it.
+
+## Client viewport context
+
+Each user message sent from web, desktop, mobile, or mobile-nitro stamps the sender's device type
+(`phone`, `tablet`, or `desktop`) and CSS/point width onto `OrchestrationMessageContext.client`.
+When the server projects a user message for a provider turn start or steer,
+`projectUserMessageForProvider` appends a `<client_viewport>` line (and a narrow-screen formatting
+hint under 768px). Slash commands, MCP tool messages, and scheduled tasks stay unchanged.
+
+Files: `MessageClientViewport` in `packages/contracts/src/composerContext.ts`,
+`projectUserMessageForProvider` in `packages/shared/src/composerContextReferences.ts`,
+`ClientViewport` and `messageClientViewport` in `packages/client-runtime/src/platform/capabilities.ts`,
+`startThreadTurn` and `editQueuedRun` in `packages/client-runtime/src/operations/commands.ts`,
+`Fork:` hooks in `apps/{web,mobile,mobile-nitro}/src/connection/platform.ts`,
+`apps/mobile-nitro/src/App.tsx`, `apps/server/src/orchestration-v2/ProviderTurnStartService.ts`, and
+`apps/server/src/orchestration-v2/ProviderTurnControlService.ts`.
+
+Still works if:
+
+- `composerContextReferences.test.ts` and `commands.test.ts` pass.
+- Sending a message from a narrow browser window (< 768px) delivers `<client_viewport>` with the
+  narrow-screen hint to the provider, while `/compact` goes through unchanged.

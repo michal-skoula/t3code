@@ -45,6 +45,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
   currentSession,
   EnvironmentRpcUnavailableError,
@@ -876,11 +877,16 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     input.message.messageId,
     input.message.attachments,
   );
-  const context = remapComposerContextAttachments(
+  const remappedContext = remapComposerContextAttachments(
     input.message.context,
     input.message.attachments,
     attachments,
   );
+  // Fork: attach the sender's current screen so agents can size replies and artifacts for it.
+  const viewport = yield* (yield* ClientCapabilities.ClientViewport).current;
+  const context = Option.isNone(viewport)
+    ? remappedContext
+    : { ...(remappedContext ?? { version: 1 as const, records: [] }), client: viewport.value };
   const resend = input.resendAfterSocketLoss ?? true;
   const maxResends = input.resendUntilAnswered ? Infinity : undefined;
   const bootstrap = input.bootstrap?.createThread;
@@ -1332,6 +1338,20 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
     input.edit === undefined
       ? undefined
       : yield* persistAttachments(input.threadId, input.edit.messageId, input.edit.attachments);
+  const remappedContext =
+    input.edit?.context && attachments
+      ? remapComposerContextAttachments(input.edit.context, input.edit.attachments, attachments)
+      : undefined;
+  const viewport =
+    remappedContext === undefined
+      ? Option.none()
+      : yield* (yield* ClientCapabilities.ClientViewport).current;
+  const context =
+    remappedContext === undefined
+      ? undefined
+      : Option.isNone(viewport)
+        ? remappedContext
+        : { ...remappedContext, client: viewport.value };
   return yield* dispatch({
     type: "queued-run.edit",
     commandId: yield* allocateCommandId(input),
@@ -1340,15 +1360,7 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
     text: input.text,
     ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     ...(attachments === undefined ? {} : { attachments }),
-    ...(input.edit?.context && attachments
-      ? {
-          context: remapComposerContextAttachments(
-            input.edit.context,
-            input.edit.attachments,
-            attachments,
-          ),
-        }
-      : {}),
+    ...(context ? { context } : {}),
   });
 });
 

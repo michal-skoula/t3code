@@ -3,6 +3,7 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
+import { useRootContext } from "nitro-ui-renderer";
 import {
   createBottomTabNavigator,
   createStackNavigator,
@@ -10,6 +11,7 @@ import {
 } from "nitro-ui-navigation";
 
 import pullRequestIcon from "./assets/pull-request.png";
+import { registerRootViewportWidth } from "./connection/platform.ts";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
@@ -149,6 +151,12 @@ const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
 };
 
 export function App() {
+  const rootController = useRootContext();
+  // Fork: keep the current native viewport width readable when sending messages.
+  useEffect(
+    () => registerRootViewportWidth(() => rootController.view.getFrame().width),
+    [rootController],
+  );
   // Restore unsent threads once navigation mounts.
   useEffect(() => {
     installAppLinks();

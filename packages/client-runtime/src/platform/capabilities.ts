@@ -1,12 +1,14 @@
 import {
+  type AuthClientMetadataDeviceType,
   type AuthClientPresentationMetadata,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
   EnvironmentId,
+  type MessageClientViewport,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import type * as Option from "effect/Option";
+import * as Option from "effect/Option";
 
 import type { ConnectionAttemptError } from "../connection/model.ts";
 
@@ -52,6 +54,31 @@ export class AnalyticsDevice extends Context.Reference<{
 }>("@t3tools/client-runtime/platform/capabilities/AnalyticsDevice", {
   defaultValue: () => ({ id: Effect.succeedNone }),
 }) {}
+
+/** Fork: the screen this client shows threads on, read when a message is sent. */
+export class ClientViewport extends Context.Reference<{
+  readonly current: Effect.Effect<Option.Option<MessageClientViewport>>;
+}>("@t3tools/client-runtime/platform/capabilities/ClientViewport", {
+  defaultValue: () => ({ current: Effect.succeedNone }),
+}) {}
+
+export function messageClientViewport(
+  deviceType: AuthClientMetadataDeviceType | undefined,
+  width: number,
+): Option.Option<MessageClientViewport> {
+  if (!Number.isFinite(width)) return Option.none();
+  const rounded = Math.round(width);
+  if (rounded < 1) return Option.none();
+  const device =
+    deviceType === "mobile"
+      ? "phone"
+      : deviceType === "tablet" || deviceType === "desktop"
+        ? deviceType
+        : rounded < 768
+          ? "phone"
+          : "desktop";
+  return Option.some({ device, width: rounded });
+}
 
 export class ClientPresentation extends Context.Service<
   ClientPresentation,
