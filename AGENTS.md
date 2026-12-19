@@ -90,7 +90,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 
 - Never make a PR unless the developer explicitly asks you to do so.
 - `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill. See [Forge mirror](docs/operations/00_development.md#forge-mirror-optional).
-- Fork: in this fork, T3 Code's `pull_request_create` tool opens the PR on the parent repository (the `upstream` remote), not on `origin`. Open PRs with `gh pr create -R <origin's owner/repo> --base main`, then link them with `link_pull_request`.
+- Fork: T3 Code's PR tools target the repository `gh repo set-default` names, and without one they pick the parent (the `upstream` remote), not this fork. Before opening a PR, check that `gh repo set-default --view` prints `origin`'s owner/repo; if it doesn't, run `gh repo set-default <origin's owner/repo>`.
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. In Verification, list your proof (including ephemeral repro output or captures); `Tests kept: none` is normal when a fix does not clear the keep bar. End with the model and harness that did the work.
 - UI changes need before/after images; motion or timing needs a short video. Upload PR evidence to GitHub—never commit PR-only screenshots or assets.
