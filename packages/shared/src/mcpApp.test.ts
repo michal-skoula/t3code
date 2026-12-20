@@ -6,6 +6,7 @@ import {
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
   mcpAppContentSecurityPolicy,
+  mcpAppToolAppOnly,
   mcpAppToolCallableByApp,
   mcpAppToolResourceUri,
   readMcpAppCsp,
@@ -197,6 +198,10 @@ describe("tool metadata", () => {
     expect(mcpAppToolCallableByApp(undefined)).toBe(true);
     expect(mcpAppToolCallableByApp({ ui: { visibility: ["model"] } })).toBe(false);
     expect(mcpAppToolCallableByApp({ ui: { visibility: ["model", "app"] } })).toBe(true);
+    expect(mcpAppToolAppOnly({ ui: { visibility: ["app"] } })).toBe(true);
+    expect(mcpAppToolAppOnly({ ui: { visibility: ["model", "app"] } })).toBe(false);
+    expect(mcpAppToolAppOnly({ ui: {} })).toBe(false);
+    expect(mcpAppToolAppOnly(undefined)).toBe(false);
   });
 });
 
