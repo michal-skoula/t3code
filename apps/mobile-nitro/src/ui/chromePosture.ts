@@ -54,7 +54,7 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-/** The posture right now, for code that decides once (a sheet's layout as it opens). */
+// Fork: the client viewport patch reads the posture outside React.
 export function readIOSChromePosture(): IOSChromePosture {
   return readInitialPosture();
 }

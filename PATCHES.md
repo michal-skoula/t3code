@@ -82,7 +82,8 @@ Files: `MessageClientViewport` in `packages/contracts/src/composerContext.ts`,
 `ClientViewport` and `messageClientViewport` in `packages/client-runtime/src/platform/capabilities.ts`,
 `startThreadTurn` and `editQueuedRun` in `packages/client-runtime/src/operations/commands.ts`,
 `Fork:` hooks in `apps/{web,mobile,mobile-nitro}/src/connection/platform.ts`,
-`apps/mobile-nitro/src/App.tsx`, `apps/server/src/orchestration-v2/ProviderTurnStartService.ts`, and
+`apps/mobile-nitro/src/ui/chromePosture.ts` (`readIOSChromePosture`),
+`apps/mobile-nitro/src/App.tsx`, `apps/server/src/orchestration-v2/restartSteerPrompt.ts`, and
 `apps/server/src/orchestration-v2/ProviderTurnControlService.ts`.
 
 Still works if:
@@ -106,13 +107,13 @@ Always records no grant, because the server keeps it. A prior session grant is n
 that hid session approval, and T3's own MCP approval requests keep upstream's non-persistent path.
 
 Files: `claudeMcpElicitationOptions` and the `decision` parameter of
-`claudeMcpElicitationAcceptance` in `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`,
+`claudeMcpElicitationAcceptance` in `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`,
 with `Fork:` hooks in its `onElicitationEffect`. `mcpElicitationOffersOneTimeChoice` and the
 wider `describeMcpElicitation` input type are in `apps/server/src/provider/CodexMcpElicitation.ts`.
 
 Still works if:
 
-- The `MCP elicitation` tests in `ClaudeAdapterV2.test.ts` and `CodexMcpElicitation.test.ts` pass.
+- The `MCP elicitation` tests in `ClaudeAdapter.test.ts` and `CodexMcpElicitation.test.ts` pass.
 - On a built server, in a Claude thread, an MCP tool that elicits with
   `{decision: {type: "string", enum: ["once", "always"]}}` shows Cancel / Decline / Always allow /
   Approve, and Always returns `{decision: "always"}`. With `enum: ["once"]` there is no Always button.

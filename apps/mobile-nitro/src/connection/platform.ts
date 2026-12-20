@@ -31,6 +31,7 @@ import { isDuoUnfoldedPosture } from "../ui/chromePosture.logic.ts";
 import { readIOSChromePosture } from "../ui/chromePosture.ts";
 import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
+import * as EnvironmentOwnedData from "./environmentOwnedData.ts";
 
 // Fork: read the native root frame width when sending a message.
 let readRootViewportWidth: (() => number) | undefined;
@@ -247,4 +248,5 @@ export const layer = Layer.mergeAll(
   layerPlatformConnectionSource,
   EnvironmentCache.layer,
   EnvironmentCache.queryStoreLayer,
+  EnvironmentOwnedData.layer,
 );
