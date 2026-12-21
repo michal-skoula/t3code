@@ -2,7 +2,7 @@
 # Installs an archive from .fork/build.sh and switches the T3 server to it.
 # Usage: .fork/deploy.sh <version> <archive>
 # The service launcher trials the new version and rolls back on its own if it doesn't come up.
-# The restart ends every agent session, so start this outside the agent (see merge-agent.md).
+# The restart ends every agent session, so start this outside the agent (the nightly merge routine does this with systemd-run).
 set -euo pipefail
 
 version=$1 archive=$2
