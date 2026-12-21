@@ -37,11 +37,19 @@ ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] })
 ${sizeChanged(777)}`;
 
 const asset = vi.hoisted(() => ({ html: "", proof: undefined as string | undefined }));
-const commands = vi.hoisted(() => ({ labels: [] as Array<string> }));
+const commands = vi.hoisted(() => ({
+  labels: [] as Array<string>,
+  readOnly: true,
+  tool: undefined as unknown,
+}));
+const prompts = vi.hoisted(() => ({ asked: [] as Array<string> }));
 const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   asset.html = html;
   asset.proof = proof ?? undefined;
   commands.labels = [];
+  commands.readOnly = true;
+  commands.tool = undefined;
+  prompts.asked = [];
 };
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -49,8 +57,23 @@ vi.mock(import("~/state/use-atom-command"), () => ({
     commands.labels.push(command.label);
     return {
       _tag: "Success",
-      value: { callable: true, readOnly: true, content: [], contents: [] },
+      value: {
+        callable: true,
+        readOnly: commands.readOnly,
+        ...(commands.tool === undefined ? {} : { tool: commands.tool }),
+        content: [],
+        contents: [],
+      },
     };
+  }) as never,
+}));
+
+// Every "Allow?" the frame asks is recorded and approved.
+vi.mock(import("~/confirmDialog"), async (original) => ({
+  ...(await original()),
+  requestConfirmDialog: (async (message: string) => {
+    prompts.asked.push(message);
+    return true;
   }) as never,
 }));
 
@@ -239,6 +262,124 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     } finally {
       Reflect.deleteProperty(navigator, "userActivation");
       open.mockRestore();
+    }
+  });
+});
+
+// Fork: an app whose button records an answer through a tool only the app can call, then wakes
+// the agent with a message. "tap" is that click; "again" sends a second message.
+const ANSWERING_APP_HTML = injectMcpAppDocumentBootstrap(
+  `<script>
+const ask = (id, method, params) => parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+const text = (t) => ({ role: "user", content: [{ type: "text", text: t }] });
+addEventListener("message", (event) => {
+  if (event.data === "tap") {
+    ask("answer", "tools/call", { name: "answer", arguments: { choice: "once" } });
+    ask("wake", "ui/message", text("answered"));
+  } else if (event.data === "again") ask("wake2", "ui/message", text("again"));
+  else if (event.data === "early") ask("early", "tools/call", { name: "answer", arguments: {} });
+  else if (event.data?.id === "init") ${sizeChanged(200)}
+  else if (event.data?.id !== undefined) parent.postMessage({ answered: event.data.id }, "*");
+});
+ask("init", "ui/initialize", {});
+</script>`,
+  DOCUMENT_PROOF,
+);
+
+const APP_ONLY = { name: "answer", _meta: { ui: { visibility: ["app"] } } };
+
+async function renderAnsweringApp(onSendMessage: (text: string) => Promise<void>) {
+  setup(ANSWERING_APP_HTML);
+  commands.readOnly = false;
+  commands.tool = APP_ONLY;
+  const screen = await render(
+    <McpAppFrame
+      environmentId={EnvironmentId.make("environment")}
+      threadId={ThreadId.make("thread")}
+      conversationThreadId={ThreadId.make("thread")}
+      itemId={TurnItemId.make("item")}
+      revision="1"
+      app={{
+        attachmentId: "attachment",
+        server: "Demo",
+        tool: "show",
+        resourceUri: "ui://demo/app",
+      }}
+      onSendMessage={onSendMessage}
+    />,
+  );
+  const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+  await expect.element(frame.parentElement!.parentElement!).toHaveStyle({ height: "200px" });
+  // Resolves once the app has every one of these answers.
+  const answers = (...ids: Array<string>) =>
+    new Promise<void>((resolve) => {
+      const left = new Set(ids);
+      const listener = (event: MessageEvent) => {
+        if (left.delete(event.data?.answered) && left.size === 0) {
+          removeEventListener("message", listener);
+          resolve();
+        }
+      };
+      addEventListener("message", listener);
+    });
+  const tap = () => {
+    frame.focus();
+    Object.defineProperty(navigator, "userActivation", {
+      configurable: true,
+      value: { isActive: true, hasBeenActive: true },
+    });
+  };
+  const send = (what: string) => frame.contentWindow!.postMessage(what, "*");
+  return { screen, answers, tap, send };
+}
+
+describe("McpAppFrame click consent", () => {
+  it("records a click's answer and wakes the agent without asking, once", async () => {
+    const sent: Array<string> = [];
+    const app = await renderAnsweringApp(async (text) => {
+      sent.push(text);
+    });
+    await using _screen = app.screen;
+    try {
+      app.tap();
+      const answered = app.answers("answer", "wake");
+      app.send("tap");
+      await answered;
+      expect(prompts.asked).toEqual([]);
+      expect(sent).toEqual(["answered"]);
+      expect(commands.labels).toContain("environment-command:mcp-apps:call-tool");
+
+      // The click covered one message: a second one asks.
+      const again = app.answers("wake2");
+      app.send("again");
+      await again;
+      expect(prompts.asked).toHaveLength(1);
+      expect(prompts.asked[0]).toContain("Send this message from Demo?");
+    } finally {
+      Reflect.deleteProperty(navigator, "userActivation");
+    }
+  });
+
+  it("still asks without a click, and for a tool the model can call", async () => {
+    const app = await renderAnsweringApp(async () => {});
+    await using _screen = app.screen;
+    const early = app.answers("early");
+    app.send("early");
+    await early;
+    expect(prompts.asked).toHaveLength(1);
+    expect(prompts.asked[0]).toContain("Allow Demo to run answer?");
+
+    commands.tool = { name: "answer", _meta: { ui: { visibility: ["model", "app"] } } };
+    try {
+      app.tap();
+      const answered = app.answers("answer", "wake");
+      app.send("tap");
+      await answered;
+      // The tool asks; the message, which the click covers, doesn't.
+      expect(prompts.asked).toHaveLength(2);
+      expect(prompts.asked[1]).toContain("Allow Demo to run answer?");
+    } finally {
+      Reflect.deleteProperty(navigator, "userActivation");
     }
   });
 });

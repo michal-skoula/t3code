@@ -119,3 +119,29 @@ Still works if:
   Approve, and Always returns `{decision: "always"}`. With `enum: ["once"]` there is no Always button.
 - An elicitation with an empty form still shows "Always allow this session", and a repeat of the
   same message after it is answered without a card.
+
+## MCP app click consent
+
+A click inside an MCP App counts as the user's consent to what that click does through the app's
+own buttons. Upstream asks "Allow <server> to run <tool>?" before every tool call an app makes that
+isn't read-only, and "Send this message from <server>?" before every `ui/message`, so an approval
+card answered with one click needs two or three. Here a real click in the app's frame (the frame
+has focus, the page has user activation, and there was no input elsewhere in T3 in the last five
+seconds) opens a 60-second window for that frame. Inside it, tools only the app can call
+(`_meta.ui.visibility: ["app"]`) run without asking, and one message is sent without asking. A
+tool the model can also call, a second message, a download and anything without a click still ask.
+
+The window outlasts the activation on purpose: an app that wakes a stopped agent with a message
+retries its call while the agent's process starts.
+
+Files: lines marked `Fork:` in `apps/web/src/components/chat/McpAppFrame.tsx` (`CLICK_CONSENT_MS`,
+`noteClickInApp`, the `callTool` and `sendMessage` checks), and `mcpAppToolAppOnly` in
+`packages/shared/src/mcpApp.ts`.
+
+Still works if:
+
+- The `McpAppFrame click consent` tests in `McpAppFrame.browser.test.tsx` and the
+  `mcpAppToolAppOnly` cases in `mcpApp.test.ts` pass.
+- On a built server, a click on an MCP App button that calls an app-only, non-read-only tool and
+  then sends a message shows no prompt, and the message arrives in the thread.
+- The same tool called by the app on load, with no click, still asks.

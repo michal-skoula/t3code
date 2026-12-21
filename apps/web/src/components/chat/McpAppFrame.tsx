@@ -17,6 +17,7 @@ import {
   MCP_APP_MAX_HEIGHT,
   mcpAppAllowAttribute,
   mcpAppFileName,
+  mcpAppToolAppOnly,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
@@ -63,6 +64,9 @@ const fullscreenSupported =
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 // Exclude activation left by input elsewhere in T3.
 const PAGE_ACTIVATION_MS = 5_000;
+// Fork: how long a click in an app counts as consent to what that click does through the app's
+// own buttons. It outlasts the activation so an app can retry while a stopped agent starts.
+const CLICK_CONSENT_MS = 60_000;
 
 // Frame input does not bubble here. An app can refocus itself, so focus
 // alone cannot exclude activation from input elsewhere in T3.
@@ -279,6 +283,25 @@ export function McpAppFrame(props: {
         throw new McpAppHostRefusal({ message: "The app document was closed." });
       }
     };
+    // Fork: a click in this app is consent, for CLICK_CONSENT_MS, to the tools only the app can
+    // call, and to one message. A button that records an answer and then wakes the agent needs
+    // no second "Allow?" for either. Activation from input elsewhere in T3 doesn't count, and
+    // anything else still asks.
+    let clickConsentUntil = Number.NEGATIVE_INFINITY;
+    let messageConsent = false;
+    const clickConsent = () => performance.now() < clickConsentUntil;
+    const noteClickInApp = () => {
+      if (
+        document.activeElement === frameRef.current &&
+        navigator.userActivation?.isActive === true &&
+        performance.now() - lastPageInputAt >= PAGE_ACTIVATION_MS &&
+        !isConfirmDialogActive()
+      ) {
+        // One message per click: activation lasts a few seconds, and every call checks it.
+        if (!clickConsent()) messageConsent = true;
+        clickConsentUntil = performance.now() + CLICK_CONSENT_MS;
+      }
+    };
     const documentLink = attachMcpAppDocumentLink(
       frame,
       appDocument.proof,
@@ -297,13 +320,15 @@ export function McpAppFrame(props: {
       post: documentLink.post,
       hostContext,
       callTool: async ({ name, arguments: args }) => {
+        noteClickInApp();
         const { environmentId, input } = scope();
         const info = await readLive().toolInfo({ environmentId, input: { ...input, name } });
         requireCurrentDocument();
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        if (!info.value.readOnly) {
+        const tool = info.value.tool as { readonly _meta?: unknown } | undefined;
+        if (!info.value.readOnly && !(clickConsent() && mcpAppToolAppOnly(tool?._meta))) {
           const approved = await ask(
             `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
           );
@@ -347,13 +372,18 @@ export function McpAppFrame(props: {
         window.open(url, "_blank", "noopener,noreferrer");
       },
       sendMessage: async (text) => {
+        noteClickInApp();
         const send = readLive().props.onSendMessage;
         if (send === undefined)
           throw new McpAppHostRefusal({ message: "Messages are not available here." });
-        const approved = await ask(
-          `${m(msg`Send this message from ${{ server: app.server }}?`)}\n${text}`,
-        );
-        if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
+        if (messageConsent && clickConsent()) {
+          messageConsent = false;
+        } else {
+          const approved = await ask(
+            `${m(msg`Send this message from ${{ server: app.server }}?`)}\n${text}`,
+          );
+          if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
+        }
         requireCurrentDocument();
         await send(text);
       },
