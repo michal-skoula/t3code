@@ -119,3 +119,60 @@ Still works if:
   Approve, and Always returns `{decision: "always"}`. With `enum: ["once"]` there is no Always button.
 - An elicitation with an empty form still shows "Always allow this session", and a repeat of the
   same message after it is answered without a card.
+
+## Upstream features the user depends on
+
+These are upstream's own features. The fork changes nothing in them, so there is no patch to carry
+through a merge. They are listed because the user runs something on top of them that a merge can
+break without a conflict.
+
+### Workflows (Labs)
+
+The user is about to build a bot that reviews pull requests and runs on T3 Workflows. It doesn't
+exist yet, so no check here needs it. It will rely on:
+
+- The `workflowsEnabled` setting, and `.ts` files loaded from `~/.t3/workflows/`, which will be a
+  symlink to another folder.
+- `every("1 minute")`, `sleep`, `step`, `start` with a `key`, `skip`, `store` and `within` pools.
+- `agent.try` with `project`, a worktree `workspace`, `model` and `returns`, and with
+  `thread: { threadId }` to continue a thread the workflow did not create.
+- `pullRequests.wait` until `"checks"`, `pullRequests.read`, and `pullRequests.act(pr, "ready")`.
+- Threads a workflow starts staying out of the sidebar.
+- `t3 thread list --project <path> --json` giving each thread's `pullRequests[].url` and
+  `providerInstanceId`.
+- Runs surviving a server restart.
+
+If the merge touches `apps/server/src/workflows/`, read its diff of `skills/t3-workflows/SKILL.md` and
+`docs/user/workflows.md` too. A renamed option or a changed default shows up there first.
+
+Still works if:
+
+- In `apps/server/src/workflows/`, `Workflows.test.ts`, `WorkflowRuntime.test.ts`,
+  `WorkflowStore.test.ts` and `WorkflowForge.test.ts` pass. They cover the setting, file loading,
+  schedules, pools, `agent.try`, the wait on checks, and restarts. Their agents and git host are fakes.
+- The `workflow agent replies` tests in `orchestration-v2/runtimeLayer.test.ts` pass. One continues a
+  thread the workflow did not create.
+- `cli/thread.test.ts` and `watchDirectoryReplacements.test.ts` in `apps/server/src/`, and
+  `threadSearch.test.ts` in `packages/client-runtime/src/state/`, pass.
+- `ready` in `packages/source-control-github/src/server/GitHubPullRequestApi.ts` still calls
+  `MarkPullRequestReadyForReview`. No test sends it to GitHub. Don't try it on a real pull request.
+- A throwaway workflow completes on a built server. Give the server its own `--base-dir` and port,
+  never `~/.t3`, set `"workflowsEnabled": true` in its `userdata/settings.json`, and make its
+  `workflows` folder a symlink. Write the file with `skills/t3-workflows/SKILL.md`:
+  - An `every("1 minute")` workflow counts its ticks in `store` and calls `start` on a second workflow
+    with the same `key` each time, then ends later ticks with `skip`. There is one run of the second
+    workflow, however many ticks there were. Skipped runs only show with
+    `t3 workflow list --status skipped`.
+  - The second workflow sleeps 90 seconds. Restart the server during the sleep, and the run goes on.
+  - Inside `within`, `agent.try` starts an agent on the cheapest model in a worktree and gets its
+    `returns` back. Another `agent.try` continues a thread made with `t3 thread start` and gets an
+    answer that needs that thread's earlier messages.
+  - `pullRequests.wait` until `"checks"` and `pullRequests.read` answer for an already merged pull
+    request. If the wait never ends, look in the server log first: a server that can't sign in to
+    GitHub keeps asking once a minute.
+- On that server, the sidebar shows the `t3 thread start` thread and not the one the workflow started.
+  `t3 thread list --json` shows both, each with `providerInstanceId` and `pullRequests`.
+
+If one of these breaks, don't work around it, in the fork or in the user's workflow files. Say in the
+merge report which item in the first list changed, what upstream does now, and what that stops the bot
+from doing. The user decides what happens next.
