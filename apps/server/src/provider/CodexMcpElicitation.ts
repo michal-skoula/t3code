@@ -1,4 +1,7 @@
-import type { ProviderApprovalDecision, ProviderApprovalOption } from "@t3tools/contracts";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@t3tools/contracts/providerPolicy";
 import * as Schema from "effect/Schema";
 import type * as EffectCodexSchema from "effect-codex-app-server/schema";
 
@@ -118,32 +121,9 @@ function isMcpElicitationPersistenceField(
   );
 }
 
-// Fork: Claude threads describe their elicitations with the same rules, from a request that has
-// no Codex thread fields.
-type McpElicitationDescribeInput = McpElicitationResponseInput & {
-  readonly serverName: string;
-  readonly message: string;
-  readonly _meta?: unknown;
-};
-
-const isMcpElicitationOneTimeValue = (value: string): boolean =>
-  /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i.test(
-    value.trim(),
-  ) && mcpElicitationPersistenceDecision(value) === null;
-
-// Fork: a form with a one-time choice lists every choice the server accepts, so its buttons come
-// from the form rather than a client's defaults.
-export function mcpElicitationOffersOneTimeChoice(payload: McpElicitationResponseInput): boolean {
-  const form = mcpElicitationFormFields(payload);
-  return Object.values(form?.properties ?? {}).some((field) =>
-    mcpElicitationFieldOptions(field).some((option) => isMcpElicitationOneTimeValue(option.value)),
-  );
-}
-
-export function describeMcpElicitation(payload: McpElicitationDescribeInput): {
-  readonly appName: string;
-  readonly options: ReadonlyArray<ProviderApprovalOption>;
-} {
+export function describeMcpElicitation(
+  payload: EffectCodexSchema.McpServerElicitationRequestParams,
+): { readonly appName: string; readonly options: ReadonlyArray<ProviderApprovalOption> } {
   const metadata = isMcpElicitationMetadata(payload._meta) ? payload._meta : undefined;
   const appName =
     metadata?.app_name ??
@@ -223,6 +203,110 @@ export function persistableCodexMcpTool(
   return metadata.tool_name;
 }
 
+// The Claude SDK drops the server's `_meta.persist`, so the schema is the only session signal it passes on.
+// Fail closed: require either a bare session-scope token or an explicit approving word with no negation.
+const SESSION_SCOPE_WORDS = new Set([
+  "current",
+  "during",
+  "entire",
+  "for",
+  "in",
+  "only",
+  "session",
+  "the",
+  "this",
+  "whole",
+]);
+
+const APPROVING_CHOICE_WORDS = new Set([
+  "accept",
+  "accepted",
+  "allow",
+  "allowed",
+  "approve",
+  "approved",
+  "enable",
+  "enabled",
+  "grant",
+  "granted",
+  "ok",
+  "permit",
+  "permitted",
+  "persist",
+  "remember",
+  "trust",
+  "trusted",
+  "unblock",
+  "unblocked",
+  "yes",
+]);
+
+const NEGATED_CHOICE_WORDS = new Set([
+  "ban",
+  "banned",
+  "block",
+  "blocked",
+  "cancel",
+  "canceled",
+  "cancelled",
+  "cannot",
+  "cant",
+  "decline",
+  "declined",
+  "deny",
+  "denied",
+  "disable",
+  "disabled",
+  "disallow",
+  "disallowed",
+  "dismiss",
+  "dismissed",
+  "dont",
+  "forbid",
+  "forbidden",
+  "never",
+  "no",
+  "not",
+  "prevent",
+  "prevented",
+  "prohibit",
+  "prohibited",
+  "refuse",
+  "refused",
+  "reject",
+  "rejected",
+  "revoke",
+  "revoked",
+  "skip",
+  "skipped",
+  "stop",
+  "wont",
+]);
+
+// Whole words only, camelCase split first, so "unblock" is not read as a denial.
+function isApprovingSessionChoice(value: string): boolean {
+  if (mcpElicitationPersistenceDecision(value) !== "acceptForSession") return false;
+  const words = value
+    .replace(/['’]/g, "")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((word) => word.length > 0);
+  if (words.length === 0 || words.some((word) => NEGATED_CHOICE_WORDS.has(word))) {
+    return false;
+  }
+  return (
+    words.every((word) => SESSION_SCOPE_WORDS.has(word)) ||
+    words.some((word) => APPROVING_CHOICE_WORDS.has(word))
+  );
+}
+
+export function mcpElicitationOffersSessionApproval(payload: McpElicitationResponseInput): boolean {
+  return Object.values(mcpElicitationFormFields(payload)?.properties ?? {}).some((field) =>
+    mcpElicitationFieldOptions(field).some((option) => isApprovingSessionChoice(option.value)),
+  );
+}
+
 export function toMcpElicitationResponse(
   payload: McpElicitationResponseInput,
   decision: ProviderApprovalDecision,
@@ -251,7 +335,9 @@ export function toMcpElicitationResponse(
     const chosenOption = options.find((option) =>
       persist
         ? mcpElicitationPersistenceDecision(option.value) === decision
-        : isMcpElicitationOneTimeValue(option.value),
+        : /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i.test(
+            option.value.trim(),
+          ) && mcpElicitationPersistenceDecision(option.value) === null,
     );
     if (chosenOption) {
       content[key] = chosenOption.value;

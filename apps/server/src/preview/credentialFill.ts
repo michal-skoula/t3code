@@ -9,7 +9,7 @@
 import type {
   PreviewAutomationFillCredentialInput,
   PreviewAutomationFillCredentialResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import type { Frame, Locator, Page } from "playwright-core";
 
 import * as Schema from "effect/Schema";
