@@ -100,22 +100,34 @@ break without a conflict.
 
 ### Workflows (Labs)
 
-The user is about to build a bot that reviews pull requests and runs on T3 Workflows. It doesn't
-exist yet, so no check here needs it. It will rely on:
+The user runs a bot that reviews pull requests on T3 Workflows. `~/.t3/workflows` links to its
+code. Read that code when a check needs it, but never change it: T3 reloads it on every edit. It
+relies on:
 
-- The `workflowsEnabled` setting, and `.ts` files loaded from `~/.t3/workflows/`, which will be a
-  symlink to another folder.
-- `every("1 minute")`, `sleep`, `step`, `start` with a `key`, `skip`, `store` and `within` pools.
+- The `workflowsEnabled` setting, and `.ts` files loaded from `~/.t3/workflows/`, which is a symlink
+  to another folder.
+- `every("1 minute")`, `sleep`, `step`, `start` with a `key`, `runs`, `skip`, `stop`, `store` and
+  `within` pools.
 - `agent.try` with `project`, a worktree `workspace`, `model` and `returns`, and with
   `thread: { threadId }` to continue a thread the workflow did not create.
-- `pullRequests.wait` until `"checks"`, `pullRequests.read`, and `pullRequests.act(pr, "ready")`.
+- `pullRequests.wait` until `"checks"`, and `pullRequests.act(pr, "ready")`.
 - Threads a workflow starts staying out of the sidebar.
-- `t3 thread list --project <path> --json` giving each thread's `pullRequests[].url` and
-  `providerInstanceId`.
 - Runs surviving a server restart.
+- T3's own files, which the bot reads directly because T3 has no other way to get this. The exact
+  reads are in `lib/threads.ts`, `lib/cost.ts` and `lib/providers.ts` in its code:
+  - In `userdata/statev2.sqlite`, the tables `projection_projects`, `workflow_runs`,
+    `orchestration_v2_projection_threads`, `orchestration_v2_projection_runs` and
+    `orchestration_v2_projection_provider_turns`. From a thread's `payload_json` it takes `projectId`,
+    `pullRequests[].url` and `.source`, `workflowRun.runId` and `.step`, `modelSelection`,
+    `worktreePath` and `branch`. From a provider turn's it takes `model` and `turnTokenUsage`.
+  - `userdata/usage-model-rates.json`, with the prices by model under `document`.
+  - `caches/<instance>.json`, with each provider's `enabled`, `status` and `models`.
+
+It doesn't use `t3 thread list`, which leaves out threads started by a workflow since v0.1.18.
 
 If the merge touches `apps/server/src/workflows/`, read its diff of `skills/t3-workflows/SKILL.md` and
-`docs/user/workflows.md` too. A renamed option or a changed default shows up there first.
+`docs/user/workflows.md` too. A renamed option or a changed default shows up there first. If it adds a
+file to `apps/server/src/persistence/Migrations/`, check whether it changes one of the tables above.
 
 Still works if:
 
@@ -124,8 +136,8 @@ Still works if:
   schedules, pools, `agent.try`, the wait on checks, and restarts. Their agents and git host are fakes.
 - The `workflow agent replies` tests in `orchestration-v2/runtimeLayer.test.ts` pass. One continues a
   thread the workflow did not create.
-- `cli/thread.test.ts` and `watchDirectoryReplacements.test.ts` in `apps/server/src/`, and
-  `threadSearch.test.ts` in `packages/client-runtime/src/state/`, pass.
+- `watchDirectoryReplacements.test.ts` in `apps/server/src/` and `threadSearch.test.ts` in
+  `packages/client-runtime/src/state/` pass.
 - `ready` in `packages/source-control-github/src/server/GitHubPullRequestApi.ts` still calls
   `MarkPullRequestReadyForReview`. No test sends it to GitHub. Don't try it on a real pull request.
 - A throwaway workflow completes on a built server. Give the server its own `--base-dir` and port,
@@ -139,11 +151,37 @@ Still works if:
   - Inside `within`, `agent.try` starts an agent on the cheapest model in a worktree and gets its
     `returns` back. Another `agent.try` continues a thread made with `t3 thread start` and gets an
     answer that needs that thread's earlier messages.
-  - `pullRequests.wait` until `"checks"` and `pullRequests.read` answer for an already merged pull
-    request. If the wait never ends, look in the server log first: a server that can't sign in to
-    GitHub keeps asking once a minute.
+  - `pullRequests.wait` until `"checks"` answers for an already merged pull request. If the wait never
+    ends, look in the server log first: a server that can't sign in to GitHub keeps asking once a
+    minute.
 - On that server, the sidebar shows the `t3 thread start` thread and not the one the workflow started.
-  `t3 thread list --json` shows both, each with `providerInstanceId` and `pullRequests`.
+- The bot's own lookups work on that server's data. They only read. Set it up so they have something to
+  find:
+  - The project's `origin` is the GitHub repository of the merged pull request.
+  - The agent in the `t3 thread start` thread has called `link_pull_request` with that pull request.
+  - The second workflow has the name that `reviewerThreads` in `lib/threads.ts` looks for, its payload
+    has `repo` (`owner/name`) and `number`, and the step that starts the agent is called
+    `review/1/claude`.
+  - `t3 usage cost --base-dir <base-dir>` has run once. A new server has no price list until then.
+
+  Then, with the server still running:
+
+  ```sh
+  T3CODE_HOME=<base-dir> node --input-type=module -e '
+    const lib = process.env.HOME + "/.t3/workflows/lib/";
+    const { locate, reviewerThreads } = await import(lib + "threads.ts");
+    const { threadCost } = await import(lib + "cost.ts");
+    const { readProviders } = await import(lib + "providers.ts");
+    const [repo, url] = process.argv.slice(1);
+    const reviewer = reviewerThreads().at(-1);
+    console.log(await locate(repo, url), reviewer, threadCost(reviewer?.threadId ?? ""));
+    console.log(readProviders().map((provider) => provider.id));
+  ' <owner/name> <pull request URL>
+  ```
+
+  `project` is the test project and `worker` is the `t3 thread start` thread. The reviewer is the
+  workflow's thread, with `usable: true`, `name: "claude"`, and its model, worktree and branch. The cost
+  is a number, not `null`. The providers include `claudeAgent`.
 
 If one of these breaks, don't work around it, in the fork or in the user's workflow files. Say in the
 merge report which item in the first list changed, what upstream does now, and what that stops the bot
